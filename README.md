@@ -26,6 +26,16 @@ a clean stop. The run creates `progress.json` every five seconds and a final
 PYTHONPATH=.deps python pilot.py --output runs/pilot-01 --report
 ```
 
+Check identifier and source coverage after collection:
+
+```sh
+PYTHONPATH=.deps python audit.py runs/pilot-01
+```
+
+This creates `audit.json` and `AUDIT.md`. A run can finish while coverage checks
+still require review. Source timestamps are grouped by event type because an
+initial snapshot can describe a book last changed before the subscription.
+
 ## Scope and sources
 
 The default run selects five eligible markets from each of politics, economics,
@@ -74,7 +84,9 @@ During the timed collection window:
 Save raw responses to compressed JSON lines. Store typed observation envelopes
 in Zstandard-compressed Parquet batches, with the exact row in `payload_json`.
 The envelope carries the source, source time, receive time, storage batch time,
-condition ID, asset ID, schema version, and a content hash. Decimal JSON values
+condition ID, asset ID, schema version, request context, and a content hash.
+Keep outcome IDs from request parameters for price-history rows that omit them.
+Raw responses also retain request context. Decimal JSON values
 are retained as decimal strings rather than converted to binary floating point.
 Stored time is batch serialization time; receive-to-file timing also measures
 the file replacement. It does not claim a power-loss durability guarantee.

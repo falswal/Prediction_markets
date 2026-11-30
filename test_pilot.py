@@ -9,6 +9,7 @@ import httpx
 import pyarrow.parquet as pq
 
 from pilot import Client, Store, cursor_from, outcome_ids, rows_from
+from audit import audit
 
 
 class ExtractionTests(unittest.TestCase):
@@ -47,6 +48,41 @@ class ExtractionTests(unittest.TestCase):
             self.assertEqual(table.num_rows, 1)
             with gzip.open(path / "raw.jsonl.gz", "rt") as f:
                 self.assertEqual(len(f.readlines()), 2)
+
+    def test_history_rows_keep_outcome_id_from_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            store = Store(path)
+            for asset in ["100", "101"]:
+                store.save("price_history", {"data": [{"price": "0.5", "timestamp": 1}]},
+                           2, row_data=[{"price": "0.5", "timestamp": 1}],
+                           context={"params": {"token_id": asset}})
+            store.close()
+            records = pq.read_table(next(path.glob("observations-*.parquet"))).to_pylist()
+            self.assertEqual([r["asset_id"] for r in records], ["100", "101"])
+            with gzip.open(path / "raw.jsonl.gz", "rt") as f:
+                requests = [json.loads(line)["request_context"] for line in f]
+            self.assertEqual(requests[0]["params"]["token_id"], "100")
+
+    def test_audit_checks_history_and_initial_books(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            market = {"version": "v2", "conditionId": "condition",
+                      "positionIds": ["100", "101"], "outcomes": '["Yes","No"]'}
+            (path / "manifest.json").write_text(json.dumps({"state": "finished",
+                "schema_version": 2, "markets": [market]}))
+            store = Store(path)
+            for asset in ["100", "101"]:
+                store.save("price_history", {}, 2, row_data=[{"price": "0.5", "timestamp": 1}],
+                           context={"params": {"token_id": asset}})
+                store.save("market_stream", {}, 2, row_data=[{"asset_id": asset,
+                    "event_type": "book", "timestamp": 1}])
+            store.close()
+            result = audit(path)
+            self.assertTrue(result["checks"]["price_history_rows_have_asset"])
+            self.assertTrue(result["checks"]["all_assets_have_stream_snapshot"])
+            self.assertFalse(result["checks"]["trade_identifiers_present"])
+            self.assertEqual(result["price_history_assets"], 2)
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):

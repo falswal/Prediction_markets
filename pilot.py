@@ -32,7 +32,7 @@ DATA = "https://data-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
 WS = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 RPC = "https://polygon-bor-rpc.publicnode.com"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def dumps(value):
@@ -126,10 +126,12 @@ class Store:
                                "detail": detail}) + "\n")
         self.gaps.flush()
 
-    def save(self, source, payload, received_at, *, row_data=None, deduplicate=False):
+    def save(self, source, payload, received_at, *, row_data=None, deduplicate=False, context=None):
         start = time.perf_counter()
+        context = context or {}
+        params = context.get("params") or {}
         self.raw.write(dumps({"source": source, "received_at": received_at,
-                              "payload": payload}) + "\n")
+                              "request_context": context, "payload": payload}) + "\n")
         for row in (row_data if row_data is not None else [payload]):
             body = dumps(row)
             key = hashlib.sha256((source + body).encode()).hexdigest()
@@ -141,10 +143,11 @@ class Store:
             self.buffer.append({
                 "schema_version": SCHEMA_VERSION, "source": source,
                 "received_at": received_at, "stored_at": time.time(),
-                "condition_id": str(row.get("condition_id", row.get("conditionId", ""))) if isinstance(row, dict) else "",
-                "asset_id": str(row.get("token_id", row.get("asset_id", ""))) if isinstance(row, dict) else "",
+                "condition_id": str(row.get("condition_id", row.get("conditionId", row.get("market", "")))) if isinstance(row, dict) else "",
+                "asset_id": str(row.get("token_id", row.get("asset_id", params.get("token_id", "")))) if isinstance(row, dict) else str(params.get("token_id", "")),
                 "source_time": str(row.get("timestamp", "")) if isinstance(row, dict) else "",
                 "observation_hash": key, "payload_json": body,
+                "request_context_json": dumps(context),
             })
             self.counts[source] += 1
         self.metric({"kind": "local", "component": "normalize",
@@ -234,7 +237,8 @@ class Client:
                         return None
                     decoded = json.loads(raw, parse_float=Decimal)
                     self.failures[source] = 0
-                    return decoded, received_at
+                    return decoded, received_at, {"url": url, "params": params or {},
+                                                  "method": method, "body": body}
                 except (httpx.HTTPError, ValueError) as error:
                     self.store.metric({"kind": "http", "component": source, "status": 0,
                         "total_ms": (time.perf_counter()-start)*1000, "attempt": attempt,
@@ -276,8 +280,9 @@ class Pilot:
         if hasattr(self, "writer_task") and self.writer_task.done():
             self.writer_task.result()
             raise RuntimeError("Writer stopped")
-        payload, received = result
-        await self.queue.put((source, payload, received, rows, deduplicate))
+        payload, received = result[:2]
+        context = result[2] if len(result) > 2 else {}
+        await self.queue.put((source, payload, received, rows, deduplicate, context))
 
     async def writer(self):
         while True:
@@ -290,8 +295,9 @@ class Pilot:
             try:
                 if item is None:
                     return
-                source, payload, received, rows, deduplicate = item
-                self.store.save(source, payload, received, row_data=rows, deduplicate=deduplicate)
+                source, payload, received, rows, deduplicate, context = item
+                self.store.save(source, payload, received, row_data=rows,
+                                deduplicate=deduplicate, context=context)
                 if len(self.store.buffer) >= 10000 or time.monotonic()-self.store.last_flush >= 5:
                     self.store.flush()
             finally:
@@ -350,7 +356,7 @@ class Pilot:
                 {**params, **({"cursor": cursor} if cursor else {})})
             if not result:
                 return []
-            payload, received = result
+            payload, received = result[:2]
             try:
                 rows = rows_from(payload)
                 following = cursor_from(payload)
