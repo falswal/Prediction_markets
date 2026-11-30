@@ -4,6 +4,66 @@ Collect public market observations for research into market prices, liquidity,
 wallet activity, and resolution. Measure collection performance before allocating
 more resources.
 
+## Extraction engine
+
+Install the pinned packages in a Python 3.12 environment. Use one new output
+directory for each capture. The examples use the virtual environment below.
+
+```sh
+# Full open-market catalogue, with a two-minute live capture after discovery.
+.venv/bin/python extract.py --output runs/universe-01 --seconds 120
+
+# Collect a category and an additional market. Exclusion takes priority.
+.venv/bin/python extract.py --output runs/focus-01 --category politics \
+  --market 559652 --exclude market-slug-to-ignore
+
+# Backfill one market. The time interval is start-inclusive and end-exclusive.
+.venv/bin/python extract.py --output runs/history-01 --market 559652 \
+  --start 1796012155 --end 1796015755
+
+# Screen a closed capture and save a local list of account candidates.
+.venv/bin/python screen_accounts.py runs/focus-01 runs/focus-01/accounts.json
+```
+
+Repeat `--market`, `--category`, `--exclude`, or `--wallet` for multiple
+values. Market selection accepts numeric IDs and slugs. Category selection uses
+Gamma tag slugs. With no selection, the engine follows Gamma's full open
+catalogue. The live subscription requires an open market with an order book
+and a supported outcome ID. The manifest records the selected scope and the
+number of books observed on each transport. Refresh discovery every five minutes.
+Open-market status can change while the catalogue is being paged.
+
+Live capture uses sharded CLOB WebSockets, batched REST books, Data API trade
+pages, and Polygon exchange logs. A disconnected shard requests a fresh
+snapshot. The block checkpoint advances after each saved range. To resume
+Polygon after a restart, use its saved `next_block` as `--from-block` in a new
+output directory with the same scope. Captured blocks lag the chain tip by
+32 blocks. This delay does not guarantee finality. Scoped runs save decoded
+CTF Exchange V2 fills for mapped assets. Unfiltered runs also archive raw logs
+from the configured exchanges. Other event layouts and older contracts need
+decoder and deployment-range validation. Polygon cannot restore quote changes.
+
+The historical mode captures current Gamma metadata, dated Data API trades,
+Data API and CLOB price history, and resolution data when present. Use both
+`--from-block` and `--to-block` for an explicit Polygon backfill. Verify that
+these block bounds match the intended time window. Public APIs can limit the
+available dates and pages. See the gap log for capped or failed reads.
+Historical WebSocket messages and historical depth require an earlier archive.
+
+Add a public address with `--wallet` to capture platform-reported portfolio
+value, PnL, open and closed positions, and wallet activity. These wallet queries
+have account-wide scope. The screening tool combines available data with
+selected-market trade activity. It shows closed-position sample win rate and
+profit factor when supported. The position value excludes cash. Participant
+classification requires separate evidence and is left unresolved.
+
+Runs save gzip-compressed source records and Zstandard-compressed Parquet for
+DuckDB queries. The default output limit is 2 GiB. Change it with
+`--max-output-gib`. The collector also stops when free space falls below
+1 GiB. A zero or absent `--seconds` runs until stopped or until a resource
+limit applies. Use persistent storage and a retention policy on the remote
+server. Keep results outside Git. This code does not install a server service.
+
 ## Run
 
 Use Python 3.12 and install the pinned packages in `requirements.txt` in a virtual

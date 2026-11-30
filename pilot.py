@@ -534,7 +534,8 @@ class Pilot:
                 high_memory_since = high_memory_since or time.monotonic()
             else:
                 high_memory_since = None
-            if disk_bytes >= 2*1024**3 or shutil.disk_usage(self.path).free < 1024**3 or (
+            disk_limit = getattr(self.args, "max_output_gib", 2)*1024**3
+            if disk_bytes >= disk_limit or shutil.disk_usage(self.path).free < 1024**3 or (
                     high_memory_since and time.monotonic()-high_memory_since >= 30):
                 self.manifest["early_stop"] = "Resource limit"
                 self.stop.set()
