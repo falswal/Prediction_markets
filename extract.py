@@ -40,6 +40,17 @@ def selected_fill(log, asset_map):
 
 
 class Extractor(Pilot):
+    async def archive_catalogue(self, markets, selected, excluded):
+        included = [market for market in markets
+                    if str(market["id"]) not in excluded and market.get("slug") not in excluded
+                    and market.get("conditionId")]
+        if included:
+            await self.emit("gamma_catalog", (included, time.time()), included)
+        fields = ("id", "slug", "question", "conditionId", "version", "outcomes",
+                  "clobTokenIds", "positionIds", "enableOrderBook", "closed")
+        for market in included:
+            selected[str(market["id"])] = {field: market[field] for field in fields if field in market}
+
     async def discover(self):
         tags = []
         for slug in self.args.category:
@@ -65,9 +76,9 @@ class Extractor(Pilot):
                 result = await self.client.request("gamma_catalog", GAMMA + "/markets/keyset", params)
                 if not result:
                     raise RuntimeError("Gamma discovery is incomplete")
+                await self.archive_catalogue(result[0]["markets"], selected, excluded)
                 for market in result[0]["markets"]:
                     key = str(market["id"])
-                    selected[key] = market
                     if category:
                         groups.setdefault(key, set()).add(category)
                 cursor = result[0].get("next_cursor")
@@ -81,9 +92,8 @@ class Extractor(Pilot):
             result = await self.client.request("gamma_market", GAMMA + route + selector)
             if not result:
                 raise RuntimeError(f"Cannot resolve market {selector}")
-            selected[str(result[0]["id"])] = result[0]
-        self.markets = [m for key, m in selected.items()
-                        if key not in excluded and m.get("slug") not in excluded and m.get("conditionId")]
+            await self.archive_catalogue([result[0]], selected, excluded)
+        self.markets = list(selected.values())
         for market in self.markets:
             market["selected_categories"] = sorted(groups.get(str(market["id"]), ()))
         self.by_condition = {m["conditionId"]: m for m in self.markets}
@@ -98,9 +108,6 @@ class Extractor(Pilot):
             self.chain_assets.update({asset: market["conditionId"] for asset in assets})
             if market.get("enableOrderBook") and not market.get("closed"):
                 self.asset_map.update({asset: market["conditionId"] for asset in assets})
-        for offset in range(0, len(self.markets), 100):
-            batch = self.markets[offset:offset+100]
-            await self.emit("gamma_catalog", (batch, time.time()), batch)
         self.manifest.update(markets=self.markets, live_assets=len(self.asset_map),
                              catalogue_completed_at=time.time())
         atomic_json(self.path / "manifest.json", self.manifest)
