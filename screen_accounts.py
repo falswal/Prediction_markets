@@ -63,25 +63,28 @@ def screen(run, output):
             item["groups"].add(group)
         item["notional"] += size * price
     result = []
-    for wallet, item in wallets.items():
+    for wallet in wallets.keys() | values.keys() | pnl.keys() | closed.keys() | chain_counts.keys():
+        item = wallets.get(wallet, {"rows": 0, "days": {}, "notional": Decimal(0),
+                                    "conditions": set(), "groups": set()})
         position_value, valued_at = values.get(wallet, (None, None))
         realized = [Decimal(str(v)) for v in closed.get(wallet, {}).values() if v is not None]
         gains = sum(v for v in realized if v > 0)
         losses = -sum(v for v in realized if v < 0)
-        average = item["notional"] / item["rows"]
+        average = item["notional"] / item["rows"] if item["rows"] else None
         result.append({"wallet": wallet, "observed_trade_rows": item["rows"],
                        "observed_daily_rows_utc": item["days"],
                        "observed_markets": len(item["conditions"]),
                        "observed_categories": sorted(item["groups"]),
                        "observed_trade_notional": str(item["notional"]),
-                       "average_observed_trade_notional": str(average),
+                       "average_observed_trade_notional": str(average) if average is not None else None,
                        "reported_pnl_latest_point": (pnl.get(wallet, ([], None))[0] or [None])[-1],
                        "closed_position_sample_size": len(realized),
                        "closed_position_sample_win_rate": sum(v > 0 for v in realized)/len(realized) if realized else None,
                        "closed_position_sample_profit_factor": str(gains/losses) if losses else None,
                        "reported_position_value": position_value, "position_value_observed_at": valued_at,
                        "average_trade_to_reported_position_value": str(average/Decimal(str(position_value)))
-                           if position_value is not None and Decimal(str(position_value)) > 0 else None,
+                           if average is not None and position_value is not None
+                           and Decimal(str(position_value)) > 0 else None,
                        "polygon_fill_rows_by_role": chain_counts.get(wallet),
                        "classification": "insufficient evidence"})
     result.sort(key=lambda item: (-item["observed_trade_rows"], item["wallet"]))
