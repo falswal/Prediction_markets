@@ -107,11 +107,12 @@ async def measure(markets, size, shard_size, seconds, directory, writer_mode):
                        "queue_wait_us": counts["queue_wait_us"]}
             samples.append(current)
             print(json.dumps({"markets": size, "connections": len(groups), **current}), flush=True)
-            if failures or writer_task.done() or current["queue"] >= 2000:
-                stop_reason = "failure or queue limit"
-                break
             if current["cgroup_memory"] > 6*1024**3 or current["disk_free"] < 1024**3:
                 stop_reason = "memory or disk limit"
+                break
+            if writer_task.done():
+                writer_task.result()
+                stop_reason = "writer stopped"
                 break
     finally:
         for task in tasks:
