@@ -411,7 +411,8 @@ class Pilot:
         cutoff = int(time.time()) - (86400 if history else 150)
         # Market-scoped start/end are ignored by this API; stop on timestamps locally.
         await self.paged("trades", "/v2/trades", {"condition": self.conditions,
-            "limit": 1000, "taker_only": "true"}, 100 if history else 5, cutoff)
+            "limit": 1000 if history else 100, "taker_only": "true"},
+            100 if history else 50, cutoff)
 
     async def snapshots(self):
         for market in self.markets:

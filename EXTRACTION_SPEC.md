@@ -18,6 +18,7 @@ Keep five resolved markets as a separate outcome sample.
 | Data API v2 trades | Wallet, side, outcome, price, size, transaction hash, source time | Trade flow and wallet activity | Taker-side row observations; no complete maker/counterparty ledger |
 | Data API v2 activity | Selected-wallet activity within the selected markets | Position lifecycle investigation | Page caps and selected-market scope; completeness must be checked |
 | Data API v2 positions | Current open positions and platform-reported economics | Exposure snapshots and API PnL checks | No independent accounting validation or closed-position history |
+| Data API v2 positions/snapshot (separate probe) | Daily historical wallet holdings and valuation fields | Daily exposure and accounting research | One wallet/day verified; not integrated into the one-hour collector; servable date range applies |
 | Data API v2 holders | Top 20 holder samples per selected market | Ownership concentration screening | Not a full holder census |
 | Data API v2 open interest | Selected-market open interest snapshots | Capital and activity measures | API definition and indexer freshness apply |
 | Data API v2 history | One-minute price series for the prior 24 hours | Historical price comparisons | These are bucketed prices, not executable historical books |
@@ -83,6 +84,10 @@ External financial feeds can support cross-asset research later.
 Check coverage, timestamps, sampling, licensing, and price before selecting a
 provider. No paid provider is selected or purchased in this pilot. NEX access
 is a separate sandbox integration and does not supply missing production history.
+The current Data API schema also lists free daily historical position snapshots.
+A separate read probe returned a position for one wallet on 2026-11-29. Check
+the available date range and `price_source`: a value can use a settlement price,
+a recorded mark, or a cost-basis fallback. It is not a tick-level position ledger.
 
 ## Completion evidence
 

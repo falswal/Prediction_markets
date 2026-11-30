@@ -85,6 +85,11 @@ During the timed collection window:
 - Fetch selected holder samples, minute price history, five resolved-market
   records, sampled receipts, and benchmarks once.
 
+Use 100-row trade pages during live polling and follow cursors to the cutoff,
+with a 5,000-row limit per poll. Use 1,000-row pages for the initial history fetch.
+This reduces repeated old-row downloads in quiet markets while preserving the
+live poll's maximum row budget. A reached cap is recorded as incomplete coverage.
+
 Save raw responses to compressed JSON lines. Store typed observation envelopes
 in Zstandard-compressed Parquet batches, with the exact row in `payload_json`.
 The envelope carries the source, source time, receive time, storage batch time,

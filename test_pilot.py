@@ -8,7 +8,7 @@ import unittest
 import httpx
 import pyarrow.parquet as pq
 
-from pilot import Client, Store, cursor_from, outcome_ids, rows_from
+from pilot import Client, Pilot, Store, cursor_from, outcome_ids, rows_from
 from audit import audit
 
 
@@ -86,6 +86,20 @@ class ExtractionTests(unittest.TestCase):
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_pages_are_smaller_without_reducing_row_budget(self):
+        pilot = Pilot.__new__(Pilot)
+        pilot.conditions = "condition"
+        calls = []
+        async def paged(name, route, params, pages, cutoff):
+            calls.append((params["limit"], pages, cutoff))
+        pilot.paged = paged
+        await pilot.trades(history=True)
+        await pilot.trades(history=False)
+        self.assertEqual(calls[0][0:2], (1000, 100))
+        self.assertEqual(calls[1][0:2], (100, 50))
+        self.assertEqual(calls[1][0]*calls[1][1], 5000)
+        self.assertGreater(calls[1][2], calls[0][2])
+
     async def test_missing_book_does_not_pause_other_outcomes(self):
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory))
