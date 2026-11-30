@@ -86,6 +86,24 @@ class ExtractionTests(unittest.TestCase):
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_book_does_not_pause_other_outcomes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory))
+            client = Client(store)
+            calls = []
+            def handler(request):
+                calls.append(request)
+                return httpx.Response(404 if request.url.params['token_id'] == 'missing' else 200,
+                                      json={"data": []})
+            await client.http.aclose()
+            client.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            self.assertIsNone(await client.request("book", "https://example.test/book", {"token_id": "missing"}))
+            self.assertIsNotNone(await client.request("book", "https://example.test/book", {"token_id": "valid"}))
+            self.assertIsNone(await client.request("book", "https://example.test/book", {"token_id": "missing"}))
+            self.assertEqual(len(calls), 2)
+            await client.http.aclose()
+            store.close()
+
     async def test_rate_limit_retry_and_success(self):
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory))

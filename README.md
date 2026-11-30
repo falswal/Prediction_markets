@@ -41,6 +41,8 @@ initial snapshot can describe a book last changed before the subscription.
 The default run selects five eligible markets from each of politics, economics,
 sports, and crypto, using Gamma's volume order within the first 100 results per
 group. It excludes duplicate market IDs and requires working outcome mappings.
+Require end times beyond the pilot window plus a margin, and verify each
+outcome's REST book before selection. Discovery flags can lag market closure.
 It records the sample and selection time in `manifest.json`. This is a test
 sample, not a representative sample of all markets.
 
@@ -64,7 +66,9 @@ options, after this test identifies the required coverage.
 Use one asynchronous process, pooled HTTP connections, a bounded stream queue,
 and one file writer. Requests start at most twice per second per host. The client
 honors Retry-After, retries transient failures up to three times, and pauses
-failed sources. A host lock limits requests to one in flight per host.
+failed sources. A permanent request error pauses only that request resource;
+it does not pause other outcomes. A host lock limits requests to one in flight
+per host.
 
 At startup, fetch up to 100 pages of 1,000 trades, stopping at a local 24-hour
 cutoff. Market-scoped date filters are ignored by Data API v2, so the collector

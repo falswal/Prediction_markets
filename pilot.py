@@ -197,7 +197,8 @@ class Client:
 
     async def request(self, source, url, params=None, body=None):
         host = urlsplit(url).netloc
-        if time.monotonic() < self.break_until[source]:
+        resource = (source, url, dumps(params), dumps(body))
+        if time.monotonic() < max(self.break_until[source], self.break_until[resource]):
             return None
         for attempt in range(3):
             async with self.locks[host]:
@@ -232,8 +233,8 @@ class Client:
                         await asyncio.sleep(max(wait, 0) + random.uniform(0, 0.2))
                         continue
                     if response.status_code != 200:
-                        self.store.gap(source, f"HTTP {response.status_code}: {raw[:200].decode(errors='replace')}")
-                        self.break_until[source] = time.monotonic() + 300
+                        self.store.gap(source, f"HTTP {response.status_code}: {raw[:200].decode(errors='replace')} Request: {dumps({'url': url, 'params': params})}")
+                        self.break_until[resource] = time.monotonic() + 300
                         return None
                     decoded = json.loads(raw, parse_float=Decimal)
                     self.failures[source] = 0
@@ -311,7 +312,9 @@ class Pilot:
                 continue
             result = await self.client.request("markets", GAMMA + "/markets/keyset", {
                 "closed": "false", "limit": 100, "tag_id": str(tag[0]["id"]),
-                "order": "volume24hr", "ascending": "false", "include_tag": "true"})
+                "order": "volume24hr", "ascending": "false", "include_tag": "true",
+                "end_date_min": datetime.fromtimestamp(time.time()+self.args.seconds+300,
+                                                        timezone.utc).isoformat()})
             if not result:
                 continue
             await self.emit("market_discovery", result)
@@ -323,6 +326,20 @@ class Pilot:
                     outcome_ids(market)
                 except ValueError as error:
                     self.store.gap("market_mapping", str(error) + ": " + market["id"])
+                    continue
+                end = market.get("endDate")
+                if not end or datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp() < time.time()+self.args.seconds+120:
+                    self.store.gap("market_selection", "End time does not cover pilot window: " + market["id"])
+                    continue
+                usable = True
+                for asset in outcome_ids(market):
+                    book = await self.client.request("book_preflight", CLOB + "/book", {"token_id": asset})
+                    if book is None:
+                        usable = False
+                        break
+                    await self.emit("book_preflight", book)
+                if not usable:
+                    self.store.gap("market_selection", "Book preflight failed: " + market["id"])
                     continue
                 market["pilot_group"] = slug
                 self.markets.append(market)
@@ -345,7 +362,7 @@ class Pilot:
         self.conditions = ",".join(m["conditionId"] for m in self.markets)
         self.assets = [asset for m in self.markets for asset in outcome_ids(m)]
         self.manifest.update(markets=self.markets, resolved_markets=self.resolved,
-            selection="Five highest-volume eligible markets per group from each top-100 response; duplicates excluded.")
+            selection="Five highest-volume eligible markets per group from each top-100 response; duplicates excluded. End times must cover the pilot plus a margin. Each outcome must pass a REST book preflight.")
         atomic_json(self.path / "manifest.json", self.manifest)
 
     async def paged(self, name, route, params, max_pages=3, cutoff=None):
