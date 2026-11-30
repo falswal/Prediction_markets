@@ -98,7 +98,9 @@ class Extractor(Pilot):
             self.chain_assets.update({asset: market["conditionId"] for asset in assets})
             if market.get("enableOrderBook") and not market.get("closed"):
                 self.asset_map.update({asset: market["conditionId"] for asset in assets})
-        await self.emit("gamma_catalog", (self.markets, time.time()), self.markets)
+        for offset in range(0, len(self.markets), 100):
+            batch = self.markets[offset:offset+100]
+            await self.emit("gamma_catalog", (batch, time.time()), batch)
         self.manifest.update(markets=self.markets, live_assets=len(self.asset_map),
                              catalogue_completed_at=time.time())
         atomic_json(self.path / "manifest.json", self.manifest)
