@@ -6,12 +6,22 @@ import gzip
 import json
 from pathlib import Path
 import shutil
+import sys
 import time
 
 import psutil
 import websockets
 
 from pilot import WS, outcome_ids
+
+
+def process_writer(filename):
+    with gzip.open(filename, "wb", compresslevel=3) as file:
+        while True:
+            data = sys.stdin.buffer.read1(1024*1024)
+            if not data:
+                break
+            file.write(data)
 
 
 async def measure(markets, size, shard_size, seconds, directory, writer_mode):
@@ -28,11 +38,19 @@ async def measure(markets, size, shard_size, seconds, directory, writer_mode):
     samples = []
     filename = directory / f"{size}-{shard_size}.jsonl.gz"
 
+    child = None
+    if writer_mode == "process":
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, __file__, "--writer-child", str(filename),
+            stdin=asyncio.subprocess.PIPE)
+        child_process = psutil.Process(child.pid)
+        child_process.cpu_percent()
+
     async def writer():
         def write_batch(file, batch):
             file.writelines(json.dumps(item, separators=(",", ":")) + "\n" for item in batch)
             file.flush()
-        with gzip.open(filename, "wt", compresslevel=3) as file:
+        with (open('/dev/null', 'w') if child else gzip.open(filename, "wt", compresslevel=3)) as file:
             while True:
                 item = await queue.get()
                 if item is None:
@@ -43,7 +61,10 @@ async def measure(markets, size, shard_size, seconds, directory, writer_mode):
                     while len(batch) < 500 and not queue.empty():
                         batch.append(queue.get_nowait())
                 try:
-                    if writer_mode == "threaded":
+                    if writer_mode == "process":
+                        child.stdin.write((json.dumps(item, separators=(",", ":")) + "\n").encode())
+                        await child.stdin.drain()
+                    elif writer_mode == "threaded":
                         await asyncio.to_thread(write_batch, file, batch)
                     else:
                         file.write(json.dumps(item, separators=(",", ":")) + "\n")
@@ -98,13 +119,16 @@ async def measure(markets, size, shard_size, seconds, directory, writer_mode):
     try:
         while time.monotonic()-started < seconds:
             await asyncio.sleep(5)
+            cpu_stat = dict(line.split() for line in Path('/sys/fs/cgroup/cpu.stat').read_text().splitlines())
             current = {"elapsed": time.monotonic()-started, "connected": len(connected),
                        "frames": counts["received"], "written": counts["written"],
                        "books": len(books), "queue": queue.qsize(),
                        "rss": process.memory_info().rss, "cpu": process.cpu_percent(),
                        "cgroup_memory": int(Path('/sys/fs/cgroup/memory.current').read_text()),
                        "disk_free": shutil.disk_usage(directory).free,
-                       "queue_wait_us": counts["queue_wait_us"]}
+                       "queue_wait_us": counts["queue_wait_us"], "cpu_stat": cpu_stat,
+                       "writer_cpu": child_process.cpu_percent() if child else None,
+                       "writer_rss": child_process.memory_info().rss if child else None}
             samples.append(current)
             print(json.dumps({"markets": size, "connections": len(groups), **current}), flush=True)
             if current["cgroup_memory"] > 6*1024**3 or current["disk_free"] < 1024**3:
@@ -121,6 +145,11 @@ async def measure(markets, size, shard_size, seconds, directory, writer_mode):
         if not writer_task.done():
             await queue.put(None)
         await writer_task
+        if child:
+            child.stdin.close()
+            await child.stdin.wait_closed()
+            if await child.wait() != 0:
+                raise RuntimeError("Separate writer failed")
     return {"markets": size, "assets": len(assets), "connections": len(groups),
             "shard_size": shard_size, "writer_mode": writer_mode, "seconds": seconds, "stop_reason": stop_reason,
             "samples": samples, "failures": failures, "frames_written": counts["written"],
@@ -155,10 +184,17 @@ async def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--output")
+    parser.add_argument("--writer-child")
     parser.add_argument("--catalogue", default="runs/universe-01/manifest.json")
     parser.add_argument("--sizes", type=int, nargs="+", default=[5000, 10000, 20000, 40000])
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--shards", type=int, nargs="+", help="Outcome IDs per connection")
-    parser.add_argument("--writer", choices=["inline", "threaded"], default="inline")
-    asyncio.run(main(parser.parse_args()))
+    parser.add_argument("--writer", choices=["inline", "threaded", "process"], default="inline")
+    args = parser.parse_args()
+    if args.writer_child:
+        process_writer(args.writer_child)
+    elif not args.output:
+        parser.error("--output is required")
+    else:
+        asyncio.run(main(args))
